@@ -52,6 +52,7 @@ working directory.
 | `s`      | Screensaver                              |
 | `c`      | Clock                                    |
 | `p`      | Spotify screen                           |
+| `j`      | Jira screen (mock data, UI-only)         |
 | `Escape` | Quit                                     |
 
 ## Auditioning a clockface

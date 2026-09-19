@@ -64,6 +64,22 @@ target_include_directories(panel_test PRIVATE
 )
 target_link_libraries(panel_test PRIVATE SDL2::SDL2)
 
+add_executable(jira_preview
+    jira_preview.cpp
+    NativePanel.cpp
+    PanelPresentNative.cpp
+    ${ARDUINO_SHIM_DIR}/Print.cpp
+    ${GFX_LIB_DIR}/Adafruit_GFX.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../firmware/DeskMatrix/JiraScreen.cpp
+)
+target_include_directories(jira_preview PRIVATE
+    ${ARDUINO_SHIM_DIR}
+    ${GFX_LIB_DIR}
+    ${SDL2_INCLUDE_DIRS}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../firmware/DeskMatrix
+)
+target_link_libraries(jira_preview PRIVATE SDL2::SDL2)
+
 add_executable(screensaver_test
     screensaver_test.cpp
     NativePanel.cpp
@@ -132,6 +148,7 @@ add_executable(deskmatrix_emulator
     ${DESKMATRIX_DIR}/DndScreen.cpp
     ${DESKMATRIX_DIR}/BrbScreen.cpp
     ${DESKMATRIX_DIR}/SpotifyScreen.cpp
+    ${DESKMATRIX_DIR}/JiraScreen.cpp
     ${DESKMATRIX_DIR}/CWDateTime.cpp
     ${DESKMATRIX_DIR}/EventBus.cpp
     ${DESKMATRIX_DIR}/Locator.cpp

@@ -14,17 +14,28 @@
 #include "../firmware/DeskMatrix/screens/DndScreen.h"
 #include "../firmware/DeskMatrix/screens/BrbScreen.h"
 #include "../firmware/DeskMatrix/screens/SpotifyScreen.h"
+#include "../firmware/DeskMatrix/screens/JiraScreen.h"
 #include "../firmware/DeskMatrix/ConfigModel.h"
 
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <vector>
 
 // AppConfig is declared in ConfigModel.h; ClockScreen.cpp reaches for it via
 // `extern AppConfig appConfig;` (see ClockScreen.cpp's loadClockFace()).
 AppConfig appConfig;
 
-enum class Scene { Clock, Screensaver, Dnd, Brb, Spotify };
+enum class Scene { Clock, Screensaver, Dnd, Brb, Spotify, Jira };
+
+// UI-only mock data -- no JiraService exists yet (see JiraScreen.h). Same
+// counts used in the approved brainstorming mockup, so the emulator matches
+// what was already reviewed.
+const std::vector<JiraTeamStatus> kMockJiraTeams = {
+    {"Web Team", 2, 5, 1, 8},
+    {"API Team", 4, 2, 3, 6},
+    {"Mobile Team", 1, 1, 0, 2},
+};
 
 int main() {
     LittleFS.setAssetsDir(resolveEmulatorPath("assets"));
@@ -56,7 +67,7 @@ int main() {
     Scene scene = Scene::Clock;
     int screensaverLoops = 0;
 
-    std::cout << "Keys: 1=Mario 2=Words 3=Pacman 4=NyanCat(preset) 5=Canvas(custom JSON) 6=Matrix  d=DND b=BRB s=Screensaver c=Clock p=Spotify  Escape closes\n";
+    std::cout << "Keys: 1=Mario 2=Words 3=Pacman 4=NyanCat(preset) 5=Canvas(custom JSON) 6=Matrix  d=DND b=BRB s=Screensaver c=Clock p=Spotify j=Jira  Escape closes\n";
 
     // Single poll site: NativePanel::pollEvents() drains the whole SDL
     // event queue internally (fine for the other emulator test binaries,
@@ -95,6 +106,7 @@ int main() {
                 case SDLK_s: scene = Scene::Screensaver; screensaverLoops = 0; break;
                 case SDLK_c: scene = Scene::Clock; break;
                 case SDLK_p: scene = Scene::Spotify; break;
+                case SDLK_j: scene = Scene::Jira; break;
                 default: break;
             }
         }
@@ -127,6 +139,9 @@ int main() {
                 break;
             case Scene::Spotify:
                 drawSpotifyScreen(&panel, "https://example.com/fake-album-art.jpg", true);
+                break;
+            case Scene::Jira:
+                drawJiraScreen(&panel, kMockJiraTeams);
                 break;
         }
 
