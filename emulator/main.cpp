@@ -32,9 +32,9 @@ enum class Scene { Clock, Screensaver, Dnd, Brb, Spotify, Jira };
 // counts used in the approved brainstorming mockup, so the emulator matches
 // what was already reviewed.
 const std::vector<JiraTeamStatus> kMockJiraTeams = {
-    {"Web Team", 2, 5, 1, 8},
-    {"API Team", 4, 2, 3, 6},
-    {"Mobile Team", 1, 1, 0, 2},
+    {"Sentinels", 2, 5, 1, 8, 3},
+    {"Mavericks", 4, 2, 3, 6, 1},
+    {"Groot", 1, 1, 0, 2, 0},
 };
 
 int main() {

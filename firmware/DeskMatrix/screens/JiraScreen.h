@@ -14,6 +14,7 @@ struct JiraTeamStatus {
     int inProgress = 0;
     int testing = 0;
     int done = 0;
+    int defects = 0;
 };
 
 // Renders one team's status breakdown full-screen, auto-advancing to the

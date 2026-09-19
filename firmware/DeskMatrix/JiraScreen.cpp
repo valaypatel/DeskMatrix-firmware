@@ -14,26 +14,34 @@ uint16_t colorRGB565(uint8_t r, uint8_t g, uint8_t b) {
     return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
 
-// One status cell: a count (big, colored) over a short label (dim, small),
-// centered in the given quadrant box.
-void drawStatusCell(Adafruit_GFX* display, int x, int y, int w, int h, int count,
-                     const char* label, uint16_t valueColor, uint16_t labelColor) {
-    char buf[4];
-    snprintf(buf, sizeof(buf), "%d", count);
+// One status row: a short label, a proportional bar (count/total of
+// `barWidth`), and the count printed after it. y/rowH define the row's
+// vertical slot; the bar itself is vertically centered within it.
+void drawStatusRow(Adafruit_GFX* display, int y, int rowH, const char* label, int count,
+                    int total, uint16_t color) {
+    constexpr int kLabelX = 0;
+    constexpr int kLabelW = 24; // fits "DONE" (4 chars * 6px) at textSize(1)
+    constexpr int kBarX = kLabelX + kLabelW;
+    constexpr int kBarW = 26;
+    constexpr int kCountX = kBarX + kBarW + 2;
+    constexpr int kBarH = 6;
 
-    display->setTextSize(2);
-    int16_t x1, y1;
-    uint16_t tw, th;
-    display->getTextBounds(buf, 0, 0, &x1, &y1, &tw, &th);
-    display->setTextColor(valueColor);
-    display->setCursor(x + (w - (int)tw) / 2 - x1, y + h / 2 - (int)th - y1);
-    display->print(buf);
+    int barY = y + (rowH - kBarH) / 2;
 
     display->setTextSize(1);
-    display->getTextBounds(label, 0, 0, &x1, &y1, &tw, &th);
-    display->setTextColor(labelColor);
-    display->setCursor(x + (w - (int)tw) / 2 - x1, y + h / 2 + 2 - y1);
+    display->setTextColor(color);
+    display->setCursor(kLabelX, y + (rowH - 8) / 2);
     display->print(label);
+
+    display->fillRect(kBarX, barY, kBarW, kBarH, colorRGB565(26, 26, 26));
+    int fillW = (total > 0) ? (kBarW * count) / total : 0;
+    if (fillW > 0) display->fillRect(kBarX, barY, fillW, kBarH, color);
+
+    char buf[4];
+    snprintf(buf, sizeof(buf), "%d", count);
+    display->setTextColor(color);
+    display->setCursor(kCountX, y + (rowH - 8) / 2);
+    display->print(buf);
 }
 }  // namespace
 
@@ -51,6 +59,10 @@ void drawJiraScreen(Adafruit_GFX* display, const std::vector<JiraTeamStatus>& te
     }
 
     const JiraTeamStatus& team = teams[g_teamIndex];
+    // Defects deliberately excluded from `total` -- it's a "how many bugs
+    // relative to this sprint's ticket volume" bar, not itself part of the
+    // ToDo/Dev/Testing/Done breakdown those 4 counts sum to.
+    int total = team.notStarted + team.inProgress + team.testing + team.done;
 
     display->fillScreen(0);
     display->setTextWrap(false);
@@ -64,28 +76,22 @@ void drawJiraScreen(Adafruit_GFX* display, const std::vector<JiraTeamStatus>& te
     display->setCursor((64 - (int)tw) / 2 - x1, 2 - y1);
     display->print(team.name.c_str());
 
-    // 2x2 status grid: Not Started / In Progress / Testing / Done, filling
-    // the remaining ~48px of vertical space below the team name.
-    constexpr int kGridTop = 14;
-    constexpr int kCellW = 32;
-    constexpr int kCellH = 25;
-    drawStatusCell(display, 0, kGridTop, kCellW, kCellH, team.notStarted, "NS",
-                   colorRGB565(170, 170, 170), colorRGB565(136, 136, 136));
-    drawStatusCell(display, kCellW, kGridTop, kCellW, kCellH, team.inProgress, "IP",
-                   colorRGB565(58, 160, 255), colorRGB565(127, 196, 255));
-    drawStatusCell(display, 0, kGridTop + kCellH, kCellW, kCellH, team.testing, "TS",
-                   colorRGB565(232, 201, 58), colorRGB565(240, 221, 127));
-    drawStatusCell(display, kCellW, kGridTop + kCellH, kCellW, kCellH, team.done, "DN",
-                   colorRGB565(76, 217, 100), colorRGB565(140, 232, 163));
-
-    // Position indicator ("1/3") at the bottom.
-    char posBuf[8];
-    snprintf(posBuf, sizeof(posBuf), "%d/%d", (int)g_teamIndex + 1, (int)teams.size());
-    display->setTextSize(1);
-    display->getTextBounds(posBuf, 0, 0, &x1, &y1, &tw, &th);
-    display->setTextColor(colorRGB565(85, 85, 85));
-    display->setCursor((64 - (int)tw) / 2 - x1, 64 - (int)th - 2 - y1);
-    display->print(posBuf);
+    // 5 status rows -- ToDo/Dev/Testing/Done/Bugs -- spread across the full
+    // ~52px of vertical space below the team name (no pagination text
+    // taking up the bottom strip anymore -- that space went to row padding
+    // instead, so the bars aren't as cramped).
+    constexpr int kRowsTop = 12;
+    constexpr int kRowH = 10;
+    drawStatusRow(display, kRowsTop + 0 * kRowH, kRowH, "TD", team.notStarted, total,
+                  colorRGB565(170, 170, 170));
+    drawStatusRow(display, kRowsTop + 1 * kRowH, kRowH, "DEV", team.inProgress, total,
+                  colorRGB565(58, 160, 255));
+    drawStatusRow(display, kRowsTop + 2 * kRowH, kRowH, "TST", team.testing, total,
+                  colorRGB565(232, 201, 58));
+    drawStatusRow(display, kRowsTop + 3 * kRowH, kRowH, "DONE", team.done, total,
+                  colorRGB565(76, 217, 100));
+    drawStatusRow(display, kRowsTop + 4 * kRowH, kRowH, "BUG", team.defects, total,
+                  colorRGB565(255, 90, 70));
 
     presentFrame(display);
 }
