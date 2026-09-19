@@ -29,6 +29,7 @@ private:
     bool checkAuth();
 
     void handleGetRoot();
+    void handleGetVersion();
     void handleGetConfig();
     void handlePutConfig();
     void handlePostWifi();

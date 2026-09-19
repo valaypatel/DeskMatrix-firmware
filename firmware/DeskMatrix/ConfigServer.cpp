@@ -1,6 +1,7 @@
 // firmware/DeskMatrix/ConfigServer.cpp
 #include "web/ConfigServer.h"
 #include "config.h"
+#include "Version.h"
 #include "GifValidation.h"
 #include "screens/ScreensaverScreen.h"
 #include <Update.h>
@@ -35,6 +36,7 @@ button{padding:.6em 1.2em;border:0;background:#222;color:#fff;border-radius:4px;
 button:hover{background:#444}
 .status{margin-top:.6em;font-size:.9em}
 .ok{color:#0a7a2f}.err{color:#b00020}
+.version{margin-top:1.5em;font-size:.8em;color:#888}
 </style></head>
 <body>
 <h1>DeskMatrix Config</h1>
@@ -449,7 +451,12 @@ document.getElementById('firmwareCancelBtn').addEventListener('click', () => {
   document.getElementById('firmwareUploadBtn').disabled = false;
   document.getElementById('firmwareCancelBtn').disabled = true;
 });
+
+fetch('/api/version').then(r => r.json()).then(v => {
+  document.getElementById('versionInfo').textContent = 'Firmware ' + v.gitHash + ' - built ' + v.buildTime;
+}).catch(() => {});
 </script>
+<div class="version" id="versionInfo"></div>
 </body></html>
 )HTML";
 }  // namespace
@@ -459,6 +466,7 @@ ConfigServer::ConfigServer(AppConfig& appConfig, SettingsStore& store)
 
 void ConfigServer::begin() {
     server_.on("/", HTTP_GET, [this]() { handleGetRoot(); });
+    server_.on("/api/version", HTTP_GET, [this]() { handleGetVersion(); });
     server_.on("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
     server_.on("/api/config", HTTP_PUT, [this]() { handlePutConfig(); });
     server_.on("/api/wifi", HTTP_POST, [this]() { handlePostWifi(); });
@@ -509,6 +517,13 @@ bool ConfigServer::checkAuth() {
 void ConfigServer::handleGetRoot() {
     if (!checkAuth()) return;
     server_.send(200, "text/html", kConfigPageHtml);
+}
+
+void ConfigServer::handleGetVersion() {
+    if (!checkAuth()) return;
+    std::string body = "{\"gitHash\":\"" + std::string(FW_GIT_HASH) +
+                        "\",\"buildTime\":\"" + std::string(FW_BUILD_TIME) + "\"}";
+    server_.send(200, "application/json", body.c_str());
 }
 
 void ConfigServer::handleGetConfig() {
