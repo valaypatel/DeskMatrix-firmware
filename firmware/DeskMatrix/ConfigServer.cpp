@@ -394,8 +394,10 @@ document.getElementById('firmwareUploadBtn').addEventListener('click', async () 
 
   try {
     const xhr = new XMLHttpRequest();
-    const credentials = btoa('admin:' + (document.getElementById('brightness').disabled ? 'REDACTED_PASSWORD' : 'password'));
-    xhr.setRequestHeader('Authorization', 'Basic ' + credentials);
+    // No manual Authorization header -- like every other request on this
+    // page (fetch('/api/config') etc.), this relies on the browser's
+    // cached Basic Auth for the same origin. (setRequestHeader() also
+    // cannot be called before open() -- doing so threw InvalidStateError.)
 
     xhr.upload.addEventListener('progress', e => {
       if (e.lengthComputable) {
