@@ -4,6 +4,9 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <SpotifyArduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/semphr.h>
 
 namespace {
 // SpotifyArduino's getCurrentlyPlaying callback is a plain function pointer
@@ -26,29 +29,81 @@ void onCurrentlyPlaying(CurrentlyPlaying currentlyPlaying) {
 }  // namespace
 
 SpotifyService::SpotifyService(const std::string& clientId, const std::string& clientSecret,
-                                const std::string& refreshToken, int pollSec)
-    : clientId_(clientId), clientSecret_(clientSecret), refreshToken_(refreshToken), pollSec_(pollSec) {}
+                                const std::string& refreshToken, int pollSec, bool enabled)
+    : clientId_(clientId), clientSecret_(clientSecret), refreshToken_(refreshToken),
+      pollSec_(pollSec), enabled_(enabled) {
+    mutex_ = xSemaphoreCreateMutex();
+    // Priority 1 matches loopTask's own default priority -- low enough not
+    // to starve the WiFi/BT stack that already lives on core 0. Stack size
+    // matches CONFIG_ARDUINO_LOOP_STACK_SIZE (8192), which already proves
+    // sufficient for the same TLS handshake on loopTask today.
+    xTaskCreatePinnedToCore(&SpotifyService::taskEntry, "spotify_poll", 8192, this, 1,
+                             (TaskHandle_t*)&taskHandle_, 0);
+}
+
+SpotifyService::~SpotifyService() {
+    if (taskHandle_ != nullptr) vTaskDelete((TaskHandle_t)taskHandle_);
+    if (mutex_ != nullptr) vSemaphoreDelete((SemaphoreHandle_t)mutex_);
+}
+
+SpotifyStatus SpotifyService::latest() const {
+    xSemaphoreTake((SemaphoreHandle_t)mutex_, portMAX_DELAY);
+    SpotifyStatus copy = latest_;
+    xSemaphoreGive((SemaphoreHandle_t)mutex_);
+    return copy;
+}
 
 void SpotifyService::configure(const std::string& clientId, const std::string& clientSecret,
-                                const std::string& refreshToken, int pollSec) {
+                                const std::string& refreshToken, int pollSec, bool enabled) {
+    xSemaphoreTake((SemaphoreHandle_t)mutex_, portMAX_DELAY);
     clientId_ = clientId;
     clientSecret_ = clientSecret;
     refreshToken_ = refreshToken;
     pollSec_ = pollSec;
-    lastPollMs_ = 0; // force an immediate poll on the next loop()
+    enabled_ = enabled;
+    xSemaphoreGive((SemaphoreHandle_t)mutex_);
+    // Wake taskLoop()'s interruptible sleep so the new credentials take
+    // effect immediately, same as the old lastPollMs_ = 0 reset did.
+    if (taskHandle_ != nullptr) xTaskNotifyGive((TaskHandle_t)taskHandle_);
 }
 
-void SpotifyService::loop() {
-    unsigned long nowMs = millis();
-    if (lastPollMs_ != 0 && (nowMs - lastPollMs_) < (unsigned long)pollSec_ * 1000UL) {
-        return;
+void SpotifyService::taskEntry(void* arg) {
+    static_cast<SpotifyService*>(arg)->taskLoop();
+}
+
+void SpotifyService::taskLoop() {
+    for (;;) {
+        bool enabled;
+        int sleepSec;
+        xSemaphoreTake((SemaphoreHandle_t)mutex_, portMAX_DELAY);
+        enabled = enabled_;
+        sleepSec = pollSec_;
+        xSemaphoreGive((SemaphoreHandle_t)mutex_);
+        // Matches the old caller-side gate ("only call loop() when
+        // appConfig.spotify.enabled") -- a disabled integration doesn't
+        // poll Spotify's API at all, it just sleeps.
+        if (enabled) poll();
+        // Interruptible sleep -- configure() calls xTaskNotifyGive() to
+        // wake this early instead of waiting out the full interval.
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS((unsigned long)sleepSec * 1000UL));
     }
-    poll();
-    lastPollMs_ = nowMs;
 }
 
 void SpotifyService::poll() {
-    if (clientId_.empty() || clientSecret_.empty() || refreshToken_.empty()) {
+    // Snapshot the config fields under mutex_ -- configure() can write them
+    // from the main thread at any time. Everything below reads only these
+    // locals, never the members directly, so poll() (running on
+    // taskHandle_) never races configure().
+    std::string clientId, clientSecret, refreshToken;
+    int pollSec;
+    xSemaphoreTake((SemaphoreHandle_t)mutex_, portMAX_DELAY);
+    clientId = clientId_;
+    clientSecret = clientSecret_;
+    refreshToken = refreshToken_;
+    pollSec = pollSec_;
+    xSemaphoreGive((SemaphoreHandle_t)mutex_);
+
+    if (clientId.empty() || clientSecret.empty() || refreshToken.empty()) {
         return; // not configured yet, per the design spec's error handling
     }
     if (WiFi.status() != WL_CONNECTED) return;
@@ -60,7 +115,7 @@ void SpotifyService::poll() {
     static unsigned long nextRetryAllowedMs = 0;
     static int consecutiveFailures = 0;
 
-    if (!spotify || lastClientId != clientId_ || lastRefreshToken != refreshToken_) {
+    if (!spotify || lastClientId != clientId || lastRefreshToken != refreshToken) {
         // Credentials just changed (including the first call ever) — retry
         // immediately and forget any backoff from a previous, now-irrelevant
         // set of credentials.
@@ -103,7 +158,7 @@ void SpotifyService::poll() {
         // a 20s stall only happens once every 10s-2min, not every poll.
         client.setConnectionTimeout(10000);
         client.setHandshakeTimeout(10); // seconds, per NetworkClientSecure::setHandshakeTimeout
-        spotify = new SpotifyArduino(client, clientId_.c_str(), clientSecret_.c_str(), refreshToken_.c_str());
+        spotify = new SpotifyArduino(client, clientId.c_str(), clientSecret.c_str(), refreshToken.c_str());
         lastRefreshOk = spotify->refreshAccessToken();
         if (!lastRefreshOk) {
             // SpotifyArduino's connect() failure path returns without
@@ -122,21 +177,23 @@ void SpotifyService::poll() {
             consecutiveFailures++;
             // Exponential backoff (pollSec, then 2x, 4x, ... capped at 2
             // minutes) instead of retrying every single poll.
-            unsigned long backoffMs = (unsigned long)pollSec_ * 1000UL * (1UL << (consecutiveFailures < 5 ? consecutiveFailures : 5));
+            unsigned long backoffMs = (unsigned long)pollSec * 1000UL * (1UL << (consecutiveFailures < 5 ? consecutiveFailures : 5));
             if (backoffMs > 120000UL) backoffMs = 120000UL;
             nextRetryAllowedMs = millis() + backoffMs;
             Serial.printf("[spotify] failed to refresh access token, backing off %lums\n", backoffMs);
         } else {
             consecutiveFailures = 0;
         }
-        lastClientId = clientId_;
-        lastRefreshToken = refreshToken_;
+        lastClientId = clientId;
+        lastRefreshToken = refreshToken;
     }
     if (!lastRefreshOk) return; // nothing more to do until the backoff above expires
 
     g_pendingIsPlaying = false;
     g_pendingArtUrl.clear();
     int status = spotify->getCurrentlyPlaying(onCurrentlyPlaying, "");
+    // latest_ is read by latest() on the main thread -- guard the write.
+    xSemaphoreTake((SemaphoreHandle_t)mutex_, portMAX_DELAY);
     if (status == 200) {
         latest_.isPlaying = g_pendingIsPlaying;
         latest_.albumArtUrl = g_pendingArtUrl;
@@ -146,4 +203,5 @@ void SpotifyService::poll() {
         Serial.printf("[spotify] getCurrentlyPlaying failed, status=%d\n", status);
         // keep last-known-good status, per the design spec's error handling
     }
+    xSemaphoreGive((SemaphoreHandle_t)mutex_);
 }

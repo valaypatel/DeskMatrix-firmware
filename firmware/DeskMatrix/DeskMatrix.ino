@@ -132,7 +132,8 @@ void setup() {
   loadScreensaverGif(); // ok if this returns false: screensaver just shows blank until one is uploaded
   loadClockFace(appConfig.clockFace); // idle-screen clock, shown by default (see loop()'s SCREENSAVER-mode block)
   spotifyService = new SpotifyService(appConfig.spotify.clientId, appConfig.spotify.clientSecret,
-                                       appConfig.spotify.refreshToken, appConfig.spotify.pollSec);
+                                       appConfig.spotify.refreshToken, appConfig.spotify.pollSec,
+                                       appConfig.spotify.enabled);
 
   imuAvailable = imuBegin();
   if (!imuAvailable) Serial.println("IMU not found — DND/BRB disabled this boot.");
@@ -171,7 +172,8 @@ void loop() {
   if (configServer.configChanged()) {
     Serial.println("[config] change detected");
     spotifyService->configure(appConfig.spotify.clientId, appConfig.spotify.clientSecret,
-                               appConfig.spotify.refreshToken, appConfig.spotify.pollSec);
+                               appConfig.spotify.refreshToken, appConfig.spotify.pollSec,
+                               appConfig.spotify.enabled);
     dma_display->setBrightness8(appConfig.brightness);
     loadClockFace(appConfig.clockFace); // no-op if unchanged (see ClockScreen.cpp)
     configTime(appConfig.timezoneOffsetMinutes * 60, 0, "pool.ntp.org"); // safe to re-call; applies immediately, no reboot needed
@@ -179,7 +181,9 @@ void loop() {
 
   SpotifyStatus spotify;
   if (appConfig.spotify.enabled) {
-    spotifyService->loop(); // polls continuously regardless of current mode, so a mode switch happens promptly
+    // Polling itself now happens on SpotifyService's own background task
+    // (see SpotifyService.cpp) -- this just reads the latest thread-safe
+    // snapshot, never blocking on network I/O.
     spotify = spotifyService->latest();
   }
   if (spotify.isPlaying) {
