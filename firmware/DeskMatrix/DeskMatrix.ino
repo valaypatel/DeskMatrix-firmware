@@ -8,6 +8,8 @@
 #include "screens/ClockScreen.h"
 #include "services/SpotifyService.h"
 #include "screens/SpotifyScreen.h"
+#include "services/JiraService.h"
+#include "screens/JiraScreen.h"
 #include "ScreenStateMachine.h"
 #include "OrientationDebouncer.h"
 #include "services/ImuHardware.h"
@@ -26,6 +28,7 @@ ScreenStateMachine stateMachine;
 OrientationDebouncer orientationDebouncer(5);
 bool imuAvailable = false;
 SpotifyService* spotifyService = nullptr;
+JiraService* jiraService = nullptr;
 
 AppConfig defaultConfig() {
   AppConfig cfg;
@@ -134,6 +137,9 @@ void setup() {
   spotifyService = new SpotifyService(appConfig.spotify.clientId, appConfig.spotify.clientSecret,
                                        appConfig.spotify.refreshToken, appConfig.spotify.pollSec,
                                        appConfig.spotify.enabled);
+  jiraService = new JiraService(appConfig.jira.baseUrl, appConfig.jira.email, appConfig.jira.apiToken,
+                                 appConfig.jira.jql, appConfig.jira.teamMapping, appConfig.jira.pollSec,
+                                 appConfig.jira.enabled);
 
   imuAvailable = imuBegin();
   if (!imuAvailable) Serial.println("IMU not found — DND/BRB disabled this boot.");
@@ -174,6 +180,9 @@ void loop() {
     spotifyService->configure(appConfig.spotify.clientId, appConfig.spotify.clientSecret,
                                appConfig.spotify.refreshToken, appConfig.spotify.pollSec,
                                appConfig.spotify.enabled);
+    jiraService->configure(appConfig.jira.baseUrl, appConfig.jira.email, appConfig.jira.apiToken,
+                            appConfig.jira.jql, appConfig.jira.teamMapping, appConfig.jira.pollSec,
+                            appConfig.jira.enabled);
     dma_display->setBrightness8(appConfig.brightness);
     loadClockFace(appConfig.clockFace); // no-op if unchanged (see ClockScreen.cpp)
     configTime(appConfig.timezoneOffsetMinutes * 60, 0, "pool.ntp.org"); // safe to re-call; applies immediately, no reboot needed
@@ -263,27 +272,49 @@ void loop() {
   // Both live inside this SCREENSAVER branch (not a new ScreenMode) so the
   // Spotify/DND/BRB/Takeover priority guards elsewhere, which all key off
   // `mode_ == ScreenMode::SCREENSAVER`, stay untouched.
-  constexpr unsigned long kClockGifIntervalMs = 5UL * 60UL * 1000UL; // 5 min
-  constexpr int kClockGifLoops = 10;
-  static bool showingGifInterlude = false;
+  constexpr unsigned long kClockIntervalMs = 5UL * 60UL * 1000UL; // 5 min showing clock, in "auto"
+  constexpr int kGifLoops = 10;     // GIF interlude loops before returning to clock, in "auto"
+  constexpr int kJiraRotations = 3; // full team-list passes before advancing to GIF, in "auto"
+
+  // "auto" cycles Clock -> Jira (if enabled) -> GIF -> Clock; explicit
+  // "clock"/"gif"/"jira" pin the idle screen to exactly that content
+  // instead (handled by the forced-phase assignments below/the early
+  // return above them), same as before Jira's rotation existed.
+  enum class AutoIdlePhase { Clock, Jira, Gif };
+  static AutoIdlePhase autoPhase = AutoIdlePhase::Clock;
   static unsigned long clockShownSinceMs = nowMs;
   static int gifLoopsPlayed = 0;
+  static int jiraRotationsPlayed = 0;
 
   if (stateMachine.mode() == ScreenMode::SCREENSAVER) {
-    // appConfig.idleMode overrides the auto-alternating timer below:
-    // "clock"/"gif" pin the idle screen to one or the other; "auto" (the
-    // default) leaves the existing 5-minute-interval/10-loop behavior
-    // untouched.
+    // "jira" pins the idle screen to the Jira team-status screen
+    // continuously (no rotation limit) instead of the auto phase machine
+    // below -- drawJiraScreen() self-presents (see PanelPresent.h) and
+    // self-paces its own team-rotation tick (see JiraScreen.cpp's
+    // kTickMs), same as the GIF phase, so no render-rate gate or explicit
+    // flip is needed here. Falls through to the auto machine if Jira isn't
+    // actually enabled (e.g. stale config left idleMode="jira" after
+    // disabling Jira), rather than showing blank.
+    if (appConfig.idleMode == "jira" && appConfig.jira.enabled) {
+      drawJiraScreen(dma_display, jiraService->latest());
+      return;
+    }
+
+    // Explicit "clock"/"gif" pin the phase every iteration; "auto" (the
+    // default) only forces a transition out of Clock once its interval
+    // elapses, handing off to Jira first (per the requested ordering) if
+    // it's enabled, otherwise straight to GIF like before Jira existed.
     if (appConfig.idleMode == "clock") {
-      showingGifInterlude = false;
+      autoPhase = AutoIdlePhase::Clock;
     } else if (appConfig.idleMode == "gif") {
-      showingGifInterlude = true;
-    } else if (!showingGifInterlude && (nowMs - clockShownSinceMs) >= kClockGifIntervalMs) {
-      showingGifInterlude = true;
+      autoPhase = AutoIdlePhase::Gif;
+    } else if (autoPhase == AutoIdlePhase::Clock && (nowMs - clockShownSinceMs) >= kClockIntervalMs) {
+      autoPhase = appConfig.jira.enabled ? AutoIdlePhase::Jira : AutoIdlePhase::Gif;
+      jiraRotationsPlayed = 0;
       gifLoopsPlayed = 0;
     }
 
-    if (!showingGifInterlude) {
+    if (autoPhase == AutoIdlePhase::Clock) {
       // Gated to ~30fps (33ms) — unlike GIF/Spotify playback, which pace
       // themselves and are naturally sparse, drawClockFrame() redraws and
       // flips unconditionally every call. Without this gate it was being
@@ -300,14 +331,34 @@ void loop() {
       }
       return;
     }
-    // showingGifInterlude: not gated by any fixed tick either, same
+
+    if (autoPhase == AutoIdlePhase::Jira) {
+      if (!appConfig.jira.enabled) {
+        // Disabled mid-rotation -- skip ahead rather than getting stuck on
+        // a phase that's no longer supposed to be reachable.
+        autoPhase = AutoIdlePhase::Gif;
+        gifLoopsPlayed = 0;
+        return;
+      }
+      drawJiraScreen(dma_display, jiraService->latest());
+      if (jiraRotationCompleted()) {
+        jiraRotationsPlayed++;
+        if (appConfig.idleMode == "auto" && jiraRotationsPlayed >= kJiraRotations) {
+          autoPhase = AutoIdlePhase::Gif;
+          gifLoopsPlayed = 0;
+        }
+      }
+      return;
+    }
+
+    // autoPhase == AutoIdlePhase::Gif -- not gated by any fixed tick, same
     // reasoning as before — GIF playback paces itself off each frame's own
     // display duration (see ScreensaverScreen.cpp).
     drawScreensaverFrame(dma_display);
     if (screensaverGifLoopCompleted()) {
       gifLoopsPlayed++;
-      if (appConfig.idleMode == "auto" && gifLoopsPlayed >= kClockGifLoops) {
-        showingGifInterlude = false;
+      if (appConfig.idleMode == "auto" && gifLoopsPlayed >= kGifLoops) {
+        autoPhase = AutoIdlePhase::Clock;
         clockShownSinceMs = nowMs;
       }
     }

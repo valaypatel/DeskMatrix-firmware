@@ -30,10 +30,13 @@ private:
 
     void handleGetRoot();
     void handleGetVersion();
+    void handleGetLogsPage();
+    void handleGetLogsApi();
     void handleGetConfig();
     void handlePutConfig();
     void handlePostWifi();
     void handleGetWifiScan();
+    void handleGetWifiStatus();
     void handlePostAssetUpload();
     void handlePostAssetResponse();
     void handlePostScreensaverUpload();

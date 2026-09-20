@@ -1,5 +1,6 @@
 // firmware/DeskMatrix/SpotifyService.cpp
 #include "services/SpotifyService.h"
+#include "Logger.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -103,10 +104,25 @@ void SpotifyService::poll() {
     pollSec = pollSec_;
     xSemaphoreGive((SemaphoreHandle_t)mutex_);
 
+    // Logged on transition into the state only (not every poll) -- unlike
+    // JiraService's equivalent checks, this poll's default 5s interval
+    // would otherwise flood the 15-minute log window with a repeated state
+    // rather than a one-off event.
+    static bool wasConfigured = true; // assume true so an already-configured boot doesn't log spuriously
     if (clientId.empty() || clientSecret.empty() || refreshToken.empty()) {
+        if (wasConfigured) Logger::logError("spotify", "not configured: missing clientId/clientSecret/refreshToken");
+        wasConfigured = false;
         return; // not configured yet, per the design spec's error handling
     }
-    if (WiFi.status() != WL_CONNECTED) return;
+    wasConfigured = true;
+
+    static bool wasWifiConnected = true;
+    if (WiFi.status() != WL_CONNECTED) {
+        if (wasWifiConnected) Logger::logError("spotify", "WiFi not connected, skipping poll");
+        wasWifiConnected = false;
+        return;
+    }
+    wasWifiConnected = true;
 
     static WiFiClientSecure client;
     static SpotifyArduino* spotify = nullptr;
@@ -181,6 +197,8 @@ void SpotifyService::poll() {
             if (backoffMs > 120000UL) backoffMs = 120000UL;
             nextRetryAllowedMs = millis() + backoffMs;
             Serial.printf("[spotify] failed to refresh access token, backing off %lums\n", backoffMs);
+            Logger::logError("spotify", "failed to refresh access token, backing off " +
+                                             std::to_string(backoffMs) + "ms");
         } else {
             consecutiveFailures = 0;
         }
@@ -201,6 +219,7 @@ void SpotifyService::poll() {
         latest_.isPlaying = false; // Spotify's contract for "nothing playing"
     } else {
         Serial.printf("[spotify] getCurrentlyPlaying failed, status=%d\n", status);
+        Logger::logError("spotify", "getCurrentlyPlaying failed, status=" + std::to_string(status));
         // keep last-known-good status, per the design spec's error handling
     }
     xSemaphoreGive((SemaphoreHandle_t)mutex_);

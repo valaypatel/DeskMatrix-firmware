@@ -40,7 +40,22 @@ bool parseConfig(const std::string& json, AppConfig& out, std::string& error) {
     out.spotify.clientId = std::string(spotify["clientId"] | "");
     out.spotify.clientSecret = std::string(spotify["clientSecret"] | "");
     out.spotify.refreshToken = std::string(spotify["refreshToken"] | "");
-    out.spotify.pollSec = spotify["pollSec"] | 5;
+    int spotifyPollSec = spotify["pollSec"] | 5;
+    if (spotifyPollSec < 2) spotifyPollSec = 2;
+    if (spotifyPollSec > 300) spotifyPollSec = 300;
+    out.spotify.pollSec = spotifyPollSec;
+
+    JsonObject jira = doc["jira"].as<JsonObject>();
+    out.jira.enabled = jira["enabled"] | false;
+    out.jira.baseUrl = std::string(jira["baseUrl"] | "");
+    out.jira.email = std::string(jira["email"] | "");
+    out.jira.apiToken = std::string(jira["apiToken"] | "");
+    out.jira.jql = std::string(jira["jql"] | "");
+    out.jira.teamMapping = std::string(jira["teamMapping"] | "");
+    int jiraPollSec = jira["pollSec"] | 300;
+    if (jiraPollSec < 30) jiraPollSec = 30;
+    if (jiraPollSec > 3600) jiraPollSec = 3600;
+    out.jira.pollSec = jiraPollSec;
 
     out.dndArt = std::string(doc["dnd"]["art"] | "dnd_default");
     out.brbArt = std::string(doc["brb"]["art"] | "brb_default");
@@ -67,7 +82,7 @@ bool parseConfig(const std::string& json, AppConfig& out, std::string& error) {
     out.sleep = doc["sleep"] | false;
 
     std::string idleMode = std::string(doc["idleMode"] | "auto");
-    out.idleMode = (idleMode == "clock" || idleMode == "gif") ? idleMode : "auto";
+    out.idleMode = (idleMode == "clock" || idleMode == "gif" || idleMode == "jira") ? idleMode : "auto";
 
     return true;
 }
@@ -81,6 +96,15 @@ std::string serializeConfig(const AppConfig& config) {
     spotify["clientSecret"] = config.spotify.clientSecret;
     spotify["refreshToken"] = config.spotify.refreshToken;
     spotify["pollSec"] = config.spotify.pollSec;
+
+    JsonObject jira = doc["jira"].to<JsonObject>();
+    jira["enabled"] = config.jira.enabled;
+    jira["baseUrl"] = config.jira.baseUrl;
+    jira["email"] = config.jira.email;
+    jira["apiToken"] = config.jira.apiToken;
+    jira["jql"] = config.jira.jql;
+    jira["teamMapping"] = config.jira.teamMapping;
+    jira["pollSec"] = config.jira.pollSec;
 
     doc["dnd"]["art"] = config.dndArt;
     doc["brb"]["art"] = config.brbArt;

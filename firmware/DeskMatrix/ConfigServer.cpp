@@ -4,6 +4,9 @@
 #include "Version.h"
 #include "GifValidation.h"
 #include "screens/ScreensaverScreen.h"
+#include "screens/OtaProgressScreen.h"
+#include "PanelPresent.h"
+#include "Logger.h"
 #include <Update.h>
 #include <LittleFS.h>
 #include <WiFi.h>
@@ -26,23 +29,75 @@ const char kConfigPageHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DeskMatrix Config</title>
 <style>
-body{font-family:-apple-system,sans-serif;max-width:420px;margin:2em auto;padding:0 1em;color:#222}
-h1{font-size:1.3em}
-section{margin-bottom:2em;padding-bottom:1.5em;border-bottom:1px solid #ddd}
-label{display:block;margin-bottom:.4em;font-weight:600}
-input[type=text],input[type=password],input[type=file]{width:100%;padding:.5em;margin-bottom:.8em;box-sizing:border-box}
-input[type=range]{width:100%}
-button{padding:.6em 1.2em;border:0;background:#222;color:#fff;border-radius:4px;cursor:pointer}
-button:hover{background:#444}
-.status{margin-top:.6em;font-size:.9em}
-.ok{color:#0a7a2f}.err{color:#b00020}
-.version{margin-top:1.5em;font-size:.8em;color:#888}
+:root{
+  --bg:#f2f3f7;--card:#ffffff;--border:#e3e5ec;--text:#1b1e27;--text-muted:#6b7280;
+  --accent:#4f5fd1;--accent-text:#ffffff;
+  --success:#15803d;--danger:#b91c1c;--radius:10px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#14161c;--card:#1c1f28;--border:#2b2f3b;--text:#e7e9ee;--text-muted:#9aa1b0;
+    --accent:#7c86f2;--accent-text:#0e0f14;
+    --success:#4ade80;--danger:#f87171;
+  }
+}
+*{box-sizing:border-box}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  max-width:480px;margin:0 auto;padding:2em 1.25em 4em;background:var(--bg);color:var(--text);line-height:1.45;
+}
+header{margin-bottom:1.5em}
+h1{font-size:1.5em;font-weight:700;letter-spacing:-.01em;margin:0 0 .25em}
+.tagline{display:flex;justify-content:space-between;align-items:center;font-size:.85em;color:var(--text-muted)}
+.tagline a{color:var(--accent);text-decoration:none;font-weight:600}
+.tagline a:hover{text-decoration:underline}
+section{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:1.25em 1.25em 1.4em;margin-bottom:1em;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+h2{font-size:.72em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 .9em}
+h3{font-size:.95em;margin:1.2em 0 .3em;color:var(--text)}
+p{color:var(--text-muted);font-size:.88em;margin:.3em 0 .8em}
+label{display:block;margin-bottom:.4em;font-weight:600;font-size:.9em}
+label:has(input[type=checkbox]){display:flex;align-items:center;gap:.5em;font-weight:500;cursor:pointer}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);flex-shrink:0}
+input[type=text],input[type=password],input[type=number],input[type=file],select,textarea{
+  width:100%;padding:.55em .7em;margin-bottom:.8em;border:1px solid var(--border);border-radius:8px;
+  background:var(--bg);color:var(--text);font-size:.92em;font-family:inherit;
+}
+textarea{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8em}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+input[readonly]{background:var(--border);color:var(--text-muted);cursor:default}
+input[type=range]{width:100%;accent-color:var(--accent);margin:.3em 0}
+button{padding:.6em 1.1em;border:0;border-radius:8px;background:var(--accent);color:var(--accent-text);font-weight:600;font-size:.88em;cursor:pointer;transition:filter .15s}
+button:hover{filter:brightness(1.08)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.secondary{background:var(--border);color:var(--text)}
+button.danger{background:var(--danger);color:#fff}
+.status{margin-top:.5em;font-size:.82em;font-weight:600}
+.status.ok{color:var(--success)}
+.status.err{color:var(--danger)}
+.version{margin-top:2em;font-size:.78em;color:var(--text-muted);text-align:center}
+a{color:var(--accent)}
+.tabs{display:flex;gap:.4em;overflow-x:auto;padding-bottom:.6em;margin-bottom:1em;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;padding:.5em .9em;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--text-muted);font-weight:600;font-size:.82em;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s,border-color .15s}
+.tab:hover{color:var(--text)}
+.tab.active{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+section[data-tab]{display:none}
 </style></head>
 <body>
-<h1>DeskMatrix Config</h1>
+<header>
+<h1>DeskMatrix</h1>
+<div class="tagline"><span>Device configuration</span><a href="/logs">Error logs &rarr;</a></div>
+</header>
 
-<section>
+<nav class="tabs" id="tabs">
+<button class="tab active" data-target="general">General</button>
+<button class="tab" data-target="spotify">Spotify</button>
+<button class="tab" data-target="jira">Jira</button>
+</nav>
+
+<section data-tab="general">
 <h2>Wi-Fi</h2>
+<label>Currently connected to</label><input type="text" id="wifiCurrentSsid" readonly>
 <button type="button" id="wifiScanBtn">Scan for networks</button>
 <div class="status" id="wifiScanStatus"></div>
 <select id="wifiNetworks" style="width:100%;padding:.5em;margin:.6em 0;box-sizing:border-box" hidden></select>
@@ -52,11 +107,11 @@ button:hover{background:#444}
 <button type="submit">Connect</button>
 <div class="status" id="wifiStatus"></div>
 </form>
-<button type="button" id="wifiForgetBtn" style="background:#b00020;margin-top:.8em">Forget this Wi-Fi network</button>
+<button type="button" id="wifiForgetBtn" class="danger" style="margin-top:.8em">Forget this Wi-Fi network</button>
 <div class="status" id="wifiForgetStatus"></div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>Screensaver GIF</h2>
 <label>Upload a 64x64 GIF (replaces the current one)</label>
 <input type="file" id="gifFile" accept=".gif">
@@ -64,7 +119,7 @@ button:hover{background:#444}
 <div class="status" id="gifStatus"></div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>DND Screen</h2>
 <label>Upload a 64x64 GIF shown when tilted left (after the IP display)</label>
 <input type="file" id="dndFile" accept=".gif">
@@ -72,13 +127,33 @@ button:hover{background:#444}
 <div class="status" id="dndStatus"></div>
 </section>
 
-<section>
+<section data-tab="spotify">
 <h2>Spotify</h2>
-<label><input type="checkbox" id="spotifyEnabled" style="width:auto;margin-right:.5em"> Enable Spotify now-playing takeover</label>
+<label><input type="checkbox" id="spotifyEnabled"> Enable Spotify now-playing takeover</label>
 <div class="status" id="spotifyEnabledStatus"></div>
+<label>Client ID</label><input type="text" id="spotifyClientId">
+<label>Client secret</label><input type="password" id="spotifyClientSecret">
+<label>Refresh token</label><input type="password" id="spotifyRefreshToken">
+<label>Poll interval (seconds)</label><input type="number" id="spotifyPollSec" min="2" max="300" step="1">
+<button type="button" id="spotifySaveBtn" style="margin-top:.5em">Save Spotify settings</button>
+<div class="status" id="spotifyStatus"></div>
 </section>
 
-<section>
+<section data-tab="jira">
+<h2>Jira</h2>
+<label><input type="checkbox" id="jiraEnabled"> Enable Jira team status screen (pick "Jira team status" below under Idle screen to show it)</label>
+<div class="status" id="jiraEnabledStatus"></div>
+<label>Jira site URL (e.g. https://yourcompany.atlassian.net)</label><input type="text" id="jiraBaseUrl">
+<label>Jira account email</label><input type="text" id="jiraEmail">
+<label>Jira API token</label><input type="password" id="jiraApiToken">
+<label>JQL query</label><textarea id="jiraJql" rows="3" style="width:100%;padding:.5em;box-sizing:border-box;font-family:monospace;font-size:.8em"></textarea>
+<label>Team mapping (one per line: PROJECTKEY=Team Name)</label><textarea id="jiraTeamMapping" rows="3" placeholder="PROJ1=Team One&#10;PROJ2=Team Two" style="width:100%;padding:.5em;box-sizing:border-box;font-family:monospace;font-size:.8em"></textarea>
+<label>Poll interval (seconds)</label><input type="number" id="jiraPollSec" min="30" max="3600" step="30">
+<button type="button" id="jiraSaveBtn" style="margin-top:.5em">Save Jira settings</button>
+<div class="status" id="jiraStatus"></div>
+</section>
+
+<section data-tab="general">
 <h2>Clock face</h2>
 <label>Idle-screen clock (shown between screensaver GIF interludes)</label>
 <select id="clockFace" style="width:100%;padding:.5em;margin-bottom:.4em;box-sizing:border-box">
@@ -99,18 +174,19 @@ button:hover{background:#444}
 </div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>Idle screen</h2>
 <label>Clock vs. screensaver GIF</label>
 <select id="idleMode" style="width:100%;padding:.5em;margin-bottom:.4em;box-sizing:border-box">
-<option value="auto">Auto (alternate: clock, then GIF every 5 min)</option>
+<option value="auto">Auto (clock &rarr; Jira &rarr; GIF, every 5 min)</option>
 <option value="clock">Always clock</option>
 <option value="gif">Always GIF</option>
+<option value="jira">Jira team status</option>
 </select>
 <div class="status" id="idleModeStatus"></div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>Timezone</h2>
 <label>Used for the clock and Wi-Fi setup's time display</label>
 <select id="timezone" style="width:100%;padding:.5em;margin-bottom:.4em;box-sizing:border-box">
@@ -155,42 +231,57 @@ button:hover{background:#444}
 <div class="status" id="timezoneStatus"></div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>Brightness</h2>
 <label>Panel brightness (<span id="brightnessVal">-</span> / 255)</label>
 <input type="range" id="brightness" min="0" max="255">
 <div class="status" id="brightnessStatus"></div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>Sleep</h2>
-<label><input type="checkbox" id="sleepEnabled" style="width:auto;margin-right:.5em"> Screen off (Wi-Fi and Spotify polling stay on; auto-wakes on Spotify playback)</label>
+<label><input type="checkbox" id="sleepEnabled"> Screen off (Wi-Fi and Spotify polling stay on; auto-wakes on Spotify playback)</label>
 <div class="status" id="sleepEnabledStatus"></div>
 </section>
 
-<section>
+<section data-tab="general">
 <h2>Device</h2>
-<h3 style="margin-top:0;font-size:1em;color:#555">Firmware Update</h3>
-<p style="margin:0 0 .8em;font-size:.9em;color:#555">Upload a new firmware .bin file to update over-the-air. Device will restart automatically.</p>
+<h3 style="margin-top:0">Firmware Update</h3>
+<p>Upload a new firmware .bin file to update over-the-air. Device will restart automatically.</p>
 <input type="file" id="firmwareFile" accept=".bin" style="margin-bottom:.8em">
 <div style="display:flex;gap:.5em">
 <button type="button" id="firmwareUploadBtn">Upload Firmware</button>
-<button type="button" id="firmwareCancelBtn" disabled style="background:#999">Cancel</button>
+<button type="button" id="firmwareCancelBtn" disabled class="secondary">Cancel</button>
 </div>
 <div id="firmwareProgress" style="display:none;margin:.8em 0">
-<div style="background:#eee;border-radius:4px;overflow:hidden;height:24px">
-<div id="firmwareProgressBar" style="background:#222;height:100%;width:0;transition:width 0.3s;display:flex;align-items:center;justify-content:center;font-size:.8em;color:#fff">0%</div>
+<div style="background:var(--border);border-radius:8px;overflow:hidden;height:22px">
+<div id="firmwareProgressBar" style="background:var(--accent);height:100%;width:0;transition:width 0.3s;display:flex;align-items:center;justify-content:center;font-size:.8em;color:#fff">0%</div>
 </div>
 </div>
 <div class="status" id="firmwareStatus"></div>
 
-<h3 style="margin-top:1.5em;font-size:1em;color:#555">Shutdown</h3>
-<p style="margin:0 0 .8em;font-size:.9em;color:#555">Before unplugging the device, use this to make sure nothing is mid-write to flash.</p>
-<button type="button" id="shutdownBtn" style="background:#b00020">Safe to unplug</button>
+<h3>Shutdown</h3>
+<p>Before unplugging the device, use this to make sure nothing is mid-write to flash.</p>
+<button type="button" id="shutdownBtn" class="danger">Safe to unplug</button>
 <div class="status" id="shutdownStatus"></div>
 </section>
 
 <script>
+function selectTab(tab) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.target === tab));
+  document.querySelectorAll('section[data-tab]').forEach(s => {
+    s.style.display = (s.dataset.tab === tab) ? 'block' : 'none';
+  });
+}
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => selectTab(btn.dataset.target));
+});
+selectTab('general');
+
+fetch('/api/wifi/status').then(r => r.json()).then(s => {
+  document.getElementById('wifiCurrentSsid').value = s.connected ? s.ssid : '(not connected)';
+}).catch(() => {});
+
 async function getConfig() { return (await fetch('/api/config')).json(); }
 async function putConfig(cfg) {
   return fetch('/api/config', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(cfg)});
@@ -206,6 +297,17 @@ getConfig().then(cfg => {
   document.getElementById('clockFace').value = cfg.clockFace || 'mario';
   document.getElementById('timezone').value = cfg.timezoneOffsetMinutes || 0;
   document.getElementById('spotifyEnabled').checked = cfg.spotify ? cfg.spotify.enabled !== false : true;
+  document.getElementById('spotifyClientId').value = cfg.spotify ? (cfg.spotify.clientId || '') : '';
+  document.getElementById('spotifyClientSecret').value = cfg.spotify ? (cfg.spotify.clientSecret || '') : '';
+  document.getElementById('spotifyRefreshToken').value = cfg.spotify ? (cfg.spotify.refreshToken || '') : '';
+  document.getElementById('spotifyPollSec').value = cfg.spotify ? (cfg.spotify.pollSec || 5) : 5;
+  document.getElementById('jiraEnabled').checked = cfg.jira ? !!cfg.jira.enabled : false;
+  document.getElementById('jiraBaseUrl').value = cfg.jira ? (cfg.jira.baseUrl || '') : '';
+  document.getElementById('jiraEmail').value = cfg.jira ? (cfg.jira.email || '') : '';
+  document.getElementById('jiraApiToken').value = cfg.jira ? (cfg.jira.apiToken || '') : '';
+  document.getElementById('jiraJql').value = cfg.jira ? (cfg.jira.jql || '') : '';
+  document.getElementById('jiraTeamMapping').value = cfg.jira ? (cfg.jira.teamMapping || '') : '';
+  document.getElementById('jiraPollSec').value = cfg.jira ? (cfg.jira.pollSec || 300) : 300;
   document.getElementById('sleepEnabled').checked = !!cfg.sleep;
   document.getElementById('canvasJson').value = cfg.canvasJson || '';
   updateCanvasSectionVisibility(cfg.clockFace || 'mario');
@@ -245,6 +347,58 @@ document.getElementById('spotifyEnabled').addEventListener('change', async e => 
     const res = await putConfig(cfg);
     status.textContent = res.ok ? 'Saved.' : 'Failed to save.';
     status.className = res.ok ? 'status ok' : 'status err';
+  } catch (err) { status.textContent = 'Request failed: ' + err; status.className = 'status err'; }
+});
+
+document.getElementById('spotifySaveBtn').addEventListener('click', async () => {
+  const status = document.getElementById('spotifyStatus');
+  status.textContent = 'Saving...'; status.className = 'status';
+  try {
+    const cfg = await getConfig();
+    cfg.spotify.clientId = document.getElementById('spotifyClientId').value;
+    cfg.spotify.clientSecret = document.getElementById('spotifyClientSecret').value;
+    cfg.spotify.refreshToken = document.getElementById('spotifyRefreshToken').value;
+    cfg.spotify.pollSec = parseInt(document.getElementById('spotifyPollSec').value, 10) || 5;
+    const res = await putConfig(cfg);
+    if (res.ok) {
+      status.textContent = 'Saved.'; status.className = 'status ok';
+    } else {
+      const body = await res.json().catch(() => ({}));
+      status.textContent = 'Failed: ' + (body.error || 'invalid config'); status.className = 'status err';
+    }
+  } catch (err) { status.textContent = 'Request failed: ' + err; status.className = 'status err'; }
+});
+
+document.getElementById('jiraEnabled').addEventListener('change', async e => {
+  const status = document.getElementById('jiraEnabledStatus');
+  status.textContent = 'Saving...'; status.className = 'status';
+  try {
+    const cfg = await getConfig();
+    cfg.jira.enabled = e.target.checked;
+    const res = await putConfig(cfg);
+    status.textContent = res.ok ? 'Saved.' : 'Failed to save.';
+    status.className = res.ok ? 'status ok' : 'status err';
+  } catch (err) { status.textContent = 'Request failed: ' + err; status.className = 'status err'; }
+});
+
+document.getElementById('jiraSaveBtn').addEventListener('click', async () => {
+  const status = document.getElementById('jiraStatus');
+  status.textContent = 'Saving...'; status.className = 'status';
+  try {
+    const cfg = await getConfig();
+    cfg.jira.baseUrl = document.getElementById('jiraBaseUrl').value;
+    cfg.jira.email = document.getElementById('jiraEmail').value;
+    cfg.jira.apiToken = document.getElementById('jiraApiToken').value;
+    cfg.jira.jql = document.getElementById('jiraJql').value;
+    cfg.jira.teamMapping = document.getElementById('jiraTeamMapping').value;
+    cfg.jira.pollSec = parseInt(document.getElementById('jiraPollSec').value, 10) || 300;
+    const res = await putConfig(cfg);
+    if (res.ok) {
+      status.textContent = 'Saved.'; status.className = 'status ok';
+    } else {
+      const body = await res.json().catch(() => ({}));
+      status.textContent = 'Failed: ' + (body.error || 'invalid config'); status.className = 'status err';
+    }
   } catch (err) { status.textContent = 'Request failed: ' + err; status.className = 'status err'; }
 });
 
@@ -459,6 +613,65 @@ fetch('/api/version').then(r => r.json()).then(v => {
 <div class="version" id="versionInfo"></div>
 </body></html>
 )HTML";
+
+// Standalone page (not a section of kConfigPageHtml above) so it stays a
+// separate, directly-linkable URL -- polls GET /api/logs every 5s and
+// renders whatever it returns (already filtered to errors from the last 15
+// minutes, newest first -- see Logger.h and handleGetLogsApi()).
+const char kLogsPageHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeskMatrix Logs</title>
+<style>
+:root{
+  --bg:#f2f3f7;--card:#ffffff;--border:#e3e5ec;--text:#1b1e27;--text-muted:#6b7280;
+  --accent:#4f5fd1;--danger:#b91c1c;--radius:10px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#14161c;--card:#1c1f28;--border:#2b2f3b;--text:#e7e9ee;--text-muted:#9aa1b0;
+    --accent:#7c86f2;--danger:#f87171;
+  }
+}
+*{box-sizing:border-box}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  max-width:600px;margin:0 auto;padding:2em 1.25em 4em;background:var(--bg);color:var(--text);line-height:1.45;
+}
+h1{font-size:1.5em;font-weight:700;letter-spacing:-.01em;margin:0 0 .2em}
+.sub{color:var(--text-muted);font-size:.85em;margin-bottom:1.2em}
+.entry{padding:.7em .9em;margin-bottom:.6em;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--danger);border-radius:8px;font-size:.9em;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.entry .meta{color:var(--text-muted);font-size:.8em;margin-bottom:.3em}
+.entry .comp{display:inline-block;padding:.15em .55em;border-radius:5px;background:var(--border);font-weight:700;font-size:.72em;letter-spacing:.03em;text-transform:uppercase;margin-right:.5em;color:var(--text)}
+.empty{color:var(--text-muted);padding:1em 0}
+a{color:var(--accent);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline}
+</style></head>
+<body>
+<h1>DeskMatrix Logs</h1>
+<div class="sub">Errors from the last 15 minutes, newest first. <a href="/">&larr; Back to config</a></div>
+<div id="logs"><div class="empty">Loading...</div></div>
+<script>
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+async function refresh() {
+  const el = document.getElementById('logs');
+  try {
+    const res = await fetch('/api/logs');
+    const entries = await res.json();
+    if (entries.length === 0) { el.innerHTML = '<div class="empty">No errors in the last 15 minutes.</div>'; return; }
+    el.innerHTML = entries.map(e =>
+      `<div class="entry"><div class="meta"><span class="comp">${escapeHtml(e.component)}</span>${e.secondsAgo}s ago</div>${escapeHtml(e.message)}</div>`
+    ).join('');
+  } catch (err) {
+    el.innerHTML = '<div class="empty">Failed to load logs.</div>';
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body></html>
+)HTML";
 }  // namespace
 
 ConfigServer::ConfigServer(AppConfig& appConfig, SettingsStore& store)
@@ -466,11 +679,14 @@ ConfigServer::ConfigServer(AppConfig& appConfig, SettingsStore& store)
 
 void ConfigServer::begin() {
     server_.on("/", HTTP_GET, [this]() { handleGetRoot(); });
+    server_.on("/logs", HTTP_GET, [this]() { handleGetLogsPage(); });
+    server_.on("/api/logs", HTTP_GET, [this]() { handleGetLogsApi(); });
     server_.on("/api/version", HTTP_GET, [this]() { handleGetVersion(); });
     server_.on("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
     server_.on("/api/config", HTTP_PUT, [this]() { handlePutConfig(); });
     server_.on("/api/wifi", HTTP_POST, [this]() { handlePostWifi(); });
     server_.on("/api/wifi/scan", HTTP_GET, [this]() { handleGetWifiScan(); });
+    server_.on("/api/wifi/status", HTTP_GET, [this]() { handleGetWifiStatus(); });
     server_.on("/api/shutdown", HTTP_POST, [this]() { handlePostShutdown(); });
     server_.on("/api/wifi/forget", HTTP_POST, [this]() {
         if (!checkAuth()) return;
@@ -492,7 +708,9 @@ void ConfigServer::begin() {
     server_.on("/api/ota", HTTP_POST,
         [this]() {
             if (!checkAuth()) return;
-            server_.send(200, "text/plain", Update.hasError() ? "FAIL" : "OK");
+            bool hasError = Update.hasError();
+            if (hasError) Logger::logError("ota", "firmware update failed");
+            server_.send(200, "text/plain", hasError ? "FAIL" : "OK");
             delay(500);
             ESP.restart();
         },
@@ -526,6 +744,32 @@ void ConfigServer::handleGetVersion() {
     server_.send(200, "application/json", body.c_str());
 }
 
+void ConfigServer::handleGetLogsPage() {
+    if (!checkAuth()) return;
+    server_.send(200, "text/html", kLogsPageHtml);
+}
+
+void ConfigServer::handleGetLogsApi() {
+    if (!checkAuth()) return;
+    // 15 minutes, per the design -- see Logger.h.
+    std::vector<LogEntry> entries = Logger::recent(15UL * 60UL * 1000UL);
+    unsigned long now = millis();
+
+    JsonDocument doc;
+    JsonArray arr = doc.to<JsonArray>();
+    // Newest first -- entries arrives oldest-first from Logger::recent(), so
+    // walk it backwards rather than making the page do the reordering.
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+        JsonObject o = arr.add<JsonObject>();
+        o["secondsAgo"] = (now - it->atMs) / 1000;
+        o["component"] = it->component;
+        o["message"] = it->message;
+    }
+    std::string out;
+    serializeJson(doc, out);
+    server_.send(200, "application/json", out.c_str());
+}
+
 void ConfigServer::handleGetConfig() {
     if (!checkAuth()) return;
     server_.send(200, "application/json", serializeConfig(appConfig_).c_str());
@@ -537,6 +781,7 @@ void ConfigServer::handlePutConfig() {
     AppConfig parsed;
     std::string error;
     if (!parseConfig(body, parsed, error)) {
+        Logger::logError("config", "PUT /api/config rejected: " + error);
         server_.send(400, "application/json", ("{\"error\":\"" + error + "\"}").c_str());
         return;
     }
@@ -551,6 +796,7 @@ void ConfigServer::handlePostWifi() {
     std::string body = server_.arg("plain").c_str();
     JsonDocument doc;
     if (deserializeJson(doc, body) || !doc["ssid"].is<const char*>() || strlen(doc["ssid"] | "") == 0) {
+        Logger::logError("wifi", "POST /api/wifi rejected: missing ssid");
         server_.send(400, "application/json", "{\"error\":\"missing ssid\"}");
         return;
     }
@@ -569,6 +815,26 @@ void ConfigServer::handlePostShutdown() {
     server_.send(200, "application/json", "{\"status\":\"shutting down\"}");
 }
 
+namespace {
+// Some access points (hidden/misconfigured/rogue) broadcast SSIDs
+// containing raw control-character bytes. ArduinoJson escapes them
+// correctly on the wire, but at least one real network encountered in
+// testing produced a byte sequence the browser's JSON.parse() still
+// rejected ("Bad control character in string literal") -- stripping
+// anything below 0x20 (and DEL) before it ever reaches the JSON
+// serializer sidesteps the whole class of problem instead of chasing the
+// exact escaping edge case.
+String sanitizeSsid(const String& raw) {
+    String out;
+    out.reserve(raw.length());
+    for (size_t i = 0; i < raw.length(); i++) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c >= 0x20 && c != 0x7F) out += (char)c;
+    }
+    return out;
+}
+}  // namespace
+
 void ConfigServer::handleGetWifiScan() {
     if (!checkAuth()) return;
     // Blocking (~2-4s) and briefly interrupts the STA connection — fine for
@@ -583,7 +849,7 @@ void ConfigServer::handleGetWifiScan() {
         // Strongest-signal-first, de-duplicated by SSID (scanNetworks()
         // can return the same network multiple times across channels/APs).
         for (int i = 0; i < count; i++) {
-            String ssid = WiFi.SSID(i);
+            String ssid = sanitizeSsid(WiFi.SSID(i));
             if (ssid.isEmpty()) continue;
             bool alreadyListed = false;
             for (JsonObject existing : networks) {
@@ -606,6 +872,20 @@ void ConfigServer::handleGetWifiScan() {
     }
     WiFi.scanDelete();
 
+    std::string out;
+    serializeJson(doc, out);
+    server_.send(200, "application/json", out.c_str());
+}
+
+void ConfigServer::handleGetWifiStatus() {
+    if (!checkAuth()) return;
+    // SSID only -- deliberately not exposing WiFi.psk() (the saved
+    // passphrase in plaintext) even though this endpoint sits behind Basic
+    // Auth, per explicit direction not to surface the current password on
+    // the config page.
+    JsonDocument doc;
+    doc["ssid"] = WiFi.SSID();
+    doc["connected"] = (WiFi.status() == WL_CONNECTED);
     std::string out;
     serializeJson(doc, out);
     server_.send(200, "application/json", out.c_str());
@@ -697,6 +977,7 @@ void ConfigServer::handlePostScreensaverUpload() {
 void ConfigServer::handlePostScreensaverResponse() {
     if (!checkAuth()) return;
     if (!g_screensaverHeaderValid) {
+        Logger::logError("upload", "screensaver GIF rejected: invalid header");
         server_.send(400, "application/json", "{\"error\":\"not a valid GIF file\"}");
         return;
     }
@@ -752,11 +1033,22 @@ void ConfigServer::handlePostDndUpload() {
 void ConfigServer::handlePostDndResponse() {
     if (!checkAuth()) return;
     if (!g_dndHeaderValid) {
+        Logger::logError("upload", "DND GIF rejected: invalid header");
         server_.send(400, "application/json", "{\"error\":\"not a valid GIF file\"}");
         return;
     }
     server_.send(200, "application/json", "{\"status\":\"ok\"}");
 }
+
+namespace {
+// The whole OTA upload runs inside one blocking WebServer::handleClient()
+// call (see handleOtaUpload()'s comment below), so loop() never regains
+// control to drive rendering until it's done -- these track progress across
+// the RAW_WRITE calls so drawOtaProgressScreen() can be called directly
+// from here instead.
+size_t g_otaBytesWritten = 0;
+int g_otaLastDrawnPercent = -1;
+}  // namespace
 
 void ConfigServer::handleOtaUpload() {
     // See the comment in handlePostAssetUpload(): raw (non-multipart) POST
@@ -765,9 +1057,27 @@ void ConfigServer::handleOtaUpload() {
     HTTPRaw& raw = server_.raw();
     if (raw.status == RAW_START) {
         Update.begin(UPDATE_SIZE_UNKNOWN);
+        g_otaBytesWritten = 0;
+        g_otaLastDrawnPercent = -1;
+        drawOtaProgressScreen(g_activeDisplay, 0);
     } else if (raw.status == RAW_WRITE) {
         Update.write(raw.buf, raw.currentSize);
+        g_otaBytesWritten += raw.currentSize;
+        // raw.totalSize comes from the request's Content-Length header,
+        // which the browser always sets for a Blob body (see the config
+        // page's xhr.send(file) call) -- 0 only if that's somehow missing,
+        // in which case percent just stays pinned at 0 until RAW_END.
+        int percent = (raw.totalSize > 0) ? (int)((g_otaBytesWritten * 100) / raw.totalSize) : 0;
+        // Throttled to redraw only on an actual percent change -- HTTP_RAW_BUFLEN
+        // chunks arrive far more often than the display needs to update, and
+        // each redraw costs a full-panel DMA flip that would otherwise slow
+        // the upload down for no visible benefit.
+        if (percent != g_otaLastDrawnPercent) {
+            g_otaLastDrawnPercent = percent;
+            drawOtaProgressScreen(g_activeDisplay, percent);
+        }
     } else if (raw.status == RAW_END) {
         Update.end(true);
+        drawOtaProgressScreen(g_activeDisplay, 100);
     }
 }

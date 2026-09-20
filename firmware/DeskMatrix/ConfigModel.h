@@ -10,8 +10,22 @@ struct SpotifyConfig {
     int pollSec = 5;
 };
 
+struct JiraConfig {
+    bool enabled = false; // when false, Jira polling/screen are skipped even if credentials are set
+    std::string baseUrl;  // e.g. "https://yourcompany.atlassian.net" -- no default; set via config page
+    std::string email;
+    std::string apiToken;
+    std::string jql;      // e.g. "project in (...) AND sprint in openSprints()" -- no default; set via config page
+    // One "PROJECTKEY=Team Name" pair per line -- which Jira project maps to
+    // which team's display name on the rotating status screen. No default;
+    // set via config page (see JiraService.cpp's parseTeamMapping()).
+    std::string teamMapping;
+    int pollSec = 300; // Jira sprint status doesn't need Spotify's 5s cadence
+};
+
 struct AppConfig {
     SpotifyConfig spotify;
+    JiraConfig jira;
     std::string dndArt = "dnd_default";
     std::string brbArt = "brb_default";
     std::string clockFace = "mario"; // "mario" | "words" | "pacman" | "canvas" | "nyancat" | "starwars" — idle-screen clockface preset
