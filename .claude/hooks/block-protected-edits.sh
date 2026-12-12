@@ -5,9 +5,11 @@
 # Exit 2 = block (message on stderr); exit 0 = allow.
 input=$(cat)
 
-# Pull the first "file_path" (or "notebook_path") string value out of the JSON.
+# Take the FIRST "file_path"/"notebook_path" value (later ones may sit inside
+# file content). sed -E / grep -E work on both macOS (BSD) and GNU.
 path=$(printf '%s' "$input" | tr -d '\n' |
-  sed -n 's/.*"\(file_path\|notebook_path\)"[[:space:]]*:[[:space:]]*"\(\([^"\\]\|\\.\)*\)".*/\2/p' | head -n 1)
+  grep -Eo '"(file_path|notebook_path)"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -n 1 |
+  sed -E 's/^"[a-z_]+"[[:space:]]*:[[:space:]]*"//; s/"$//')
 path=$(printf '%s' "$path" | sed 's/\\\\/\//g; s/\\\//\//g')
 
 [ -z "$path" ] && exit 0

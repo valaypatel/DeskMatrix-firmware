@@ -8,3 +8,6 @@ firmware/DeskMatrix/secrets.h
 .env
 *.env
 *.env.local
+
+# Local arduino-cli output (see .claude/commands/build.md)
+/build/

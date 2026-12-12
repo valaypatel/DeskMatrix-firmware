@@ -7,7 +7,8 @@
 input=$(cat)
 
 cmd=$(printf '%s' "$input" | tr -d '\n' |
-  sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\(\([^"\\]\|\\.\)*\)".*/\1/p' | head -n 1)
+  grep -Eo '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -n 1 |
+  sed -E 's/^"command"[[:space:]]*:[[:space:]]*"//; s/"$//')
 [ -z "$cmd" ] && exit 0
 
 # Split on ; & | and literal \n so each simple command is checked on its own.
@@ -23,29 +24,28 @@ block() {
 while IFS= read -r seg; do
   printf '%s' "$seg" | grep -Eq '(^|[[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)' || continue
   args=$(printf '%s' "$seg" | sed 's/.*[[:space:]]push//')
-  explicit_ref=0
+  named_other=0
   n=0
+  cur=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
   for tok in $args; do
-    tok=${tok//\\\"/}
+    tok=$(printf '%s' "$tok" | tr -d "\\\"'")
     case "$tok" in
+      --all|--mirror) block ;;
       -*) continue ;;
     esac
     n=$((n + 1))
     # token 1 is the remote; later tokens are refspecs
     if [ "$n" -ge 2 ]; then
-      explicit_ref=1
       ref=${tok#+}
       ref=${ref##*:}
       ref=${ref#refs/heads/}
+      [ "$ref" = "HEAD" ] && ref=$cur
       [ "$ref" = "main" ] && block
+      [ -n "$ref" ] && named_other=1
     fi
   done
-  # Bare `git push` / `git push origin`: pushes the current branch (or the
-  # upstream's). Block it when we are on main.
-  if [ "$explicit_ref" -eq 0 ]; then
-    cur=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-    [ "$cur" = "main" ] && block
-  fi
+  # Bare `git push` / `git push origin` pushes the current branch.
+  if [ "$named_other" -eq 0 ] && [ "$cur" = "main" ]; then block; fi
 done <<EOT
 $segments
 EOT
