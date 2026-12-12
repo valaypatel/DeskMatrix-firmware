@@ -14,13 +14,16 @@ path=$(printf '%s' "$path" | sed 's/\\\\/\//g; s/\\\//\//g')
 
 [ -z "$path" ] && exit 0
 
-base=${path##*/}
+# Compare in lower case: macOS file systems usually ignore case.
+lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
+base=${lower##*/}
 case "$base" in
+  *.example) ;; # templates such as .env.example hold no secrets
   secrets.h|.env|.env.*|*.env)
     echo "Blocked: $path is a secrets file. Never create or edit secrets.h or .env files." >&2
     exit 2 ;;
 esac
-case "/$path" in
+case "/$lower" in
   */.github/*)
     echo "Blocked: $path is under .github/, which must not be edited by Claude." >&2
     exit 2 ;;

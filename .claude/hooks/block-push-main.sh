@@ -28,7 +28,8 @@ while IFS= read -r seg; do
   n=0
   cur=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
   for tok in $args; do
-    tok=$(printf '%s' "$tok" | tr -d "\\\"'")
+    # Strip backslashes and both quote characters.
+    tok=$(printf '%s' "$tok" | tr -d '\\"'"'")
     case "$tok" in
       --all|--mirror) block ;;
       -*) continue ;;
